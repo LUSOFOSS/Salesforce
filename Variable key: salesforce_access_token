@@ -1,0 +1,57 @@
+
+const got = require('got');
+module.exports = async (data, logger, callback) => {
+  const config = helpers.getIntegrationConfig(data, "salesforce_crm");
+  const { client_id, client_secret, base_url, oauth_url, grant_type } = config;
+  
+  // Validate credentials
+  if (!client_id || !client_secret) {
+    logger.log("Error: Missing client_id or client_secret");
+    return callback({
+      value: null,
+      error_message: "Missing credentials in configuration."
+    });
+  }
+  
+  // Validate URL
+  if (!base_url && !oauth_url) {
+    logger.log("Error: Missing Salesforce base_url or oauth_url");
+    return callback({
+      value: null,
+      error_message: "Salesforce URL is missing in configuration."
+    });
+  }
+  
+  const tokenEndpoint = oauth_url || `${base_url}/services/oauth2/token`;
+  logger.log(`Requesting token from: ${tokenEndpoint}`);  // FIXED: Added opening parenthesis
+  
+  let token = "";
+  
+  try {
+    const resp = await got.post(tokenEndpoint, {
+      responseType: "json",
+      form: {
+        grant_type: grant_type || "client_credentials",
+        client_id,
+        client_secret,
+      },
+      timeout: 10000
+    });
+    
+    token = resp.body?.access_token || "";
+    logger.log(`Token retrieved successfully (length: ${token.length})`);  // FIXED: Added opening parenthesis
+    
+  } catch (err) {
+    logger.log("Salesforce token request failed");
+    logger.log(`Status: ${err?.response?.statusCode}`);  // FIXED: Added opening parenthesis
+    logger.log(`Error: ${JSON.stringify(err?.response?.body || err.message)}`);  // FIXED: Added opening parenthesis
+    
+    return callback({
+      value: null,
+      error_message: err?.response?.body?.error_description || err.message
+    });
+  }
+  
+  // Return token as dynamic variable
+  callback({ value: token });
+};
