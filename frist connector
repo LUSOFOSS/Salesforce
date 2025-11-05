@@ -1,0 +1,50 @@
+const got = require('got');
+module.exports = async (data, logger, callback) => {
+  const config = helpers.getIntegrationConfig(data, "salesforce_crm");
+  const { client_id, client_secret, base_url, oauth_url, grant_type } = config;
+  
+  const tokenUrl = oauth_url || `${base_url}/services/oauth2/token`;
+  
+  if (!client_id || !client_secret) {
+    logger.log("Error: Missing client_id or client_secret");
+    return callback(helpers.toResult({
+      salesforce_access_token: "",
+      token_error: "Missing credentials"
+    }));
+  }
+  
+  logger.log(`Requesting token from: ${tokenUrl}`);
+  
+  let token = "";
+  try {
+    const resp = await got.post(tokenUrl, {
+      responseType: "json",
+      form: {
+        grant_type: grant_type || "client_credentials",
+        client_id,
+        client_secret,
+      },
+      timeout: 10000
+    });
+    token = resp.body?.access_token || "";
+    logger.log("Token retrieved successfully");
+    logger.log(`Token length: ${token.length}`);
+  } catch (err) {
+    logger.log("Salesforce token request failed");
+    logger.log(`Status: ${err?.response?.statusCode}`);
+    logger.log(`Body: ${JSON.stringify(err?.response?.body)}`);
+    return callback(helpers.toResult({
+      salesforce_access_token: "",
+      token_error: err?.response?.body?.error_description || err.message
+    }));
+  }
+  
+  
+  const result = helpers.toResult({
+    salesforce_access_token: token
+  });
+  
+  logger.log(`Returning token with length: ${token.length}`);
+  
+  callback(result);
+};
