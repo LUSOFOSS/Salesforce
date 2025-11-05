@@ -1,0 +1,122 @@
+const got = require('got');
+module.exports = async (data, logger, callback) => {
+  logger.log("=== Create Salesforce Case ===");
+  
+  // Access token from previous connector via data.request
+  const accessToken = data.request.salesforce_access_token || "";
+  
+  const baseUrl = data.global_variables?.salesforce_base_url || 
+                  data.integration_config?.salesforce_crm?.base_url || "";
+  const subject = data.request?.case_subject || "";
+  const description = data.request?.case_description || "";
+  const requesterEmail = data.request?.user_email || "";
+  const requesterName = data.request?.user_name || "";
+  
+  logger.log(`BaseUrl: ${baseUrl}`);
+  logger.log(`AccessToken present: ${!!accessToken}`);
+  logger.log(`AccessToken length: ${accessToken.length}`);
+  logger.log(`Subject: ${subject}`);
+  logger.log(`Description: ${description}`);
+  
+  // Simplified validation
+  if (!baseUrl || !accessToken) {
+    logger.log("VALIDATION FAILED - Missing baseUrl or accessToken");
+    return callback(helpers.toResult({
+      api_success: false,
+      case_number: "",
+      case_id: "",
+      user_email: requesterEmail,
+      user_name: requesterName,
+      debug_info: "Missing baseUrl or accessToken"
+    }));
+  }
+  
+  const apiBase = `${baseUrl}/services/data/v58.0`;
+  const createUrl = `${apiBase}/sobjects/Case`;
+  const headers = { 
+    Authorization: `Bearer ${accessToken}`,
+    'Content-Type': 'application/json'
+  };
+  
+  logger.log(`Creating case at: ${createUrl}`);
+  
+  let fullDescription = description || "Support request from Chat";
+  if (requesterEmail || requesterName) {
+    fullDescription += "\n\nContact Information:";
+    if (requesterName) fullDescription += `\nName: ${requesterName}`;
+    if (requesterEmail) fullDescription += `\nEmail: ${requesterEmail}`;
+  }
+  
+  const postData = {
+    Subject: subject || "FossAssist request",
+    Description: fullDescription,
+    Priority: "Medium",
+    Origin: "Chat",
+    Status: "New"
+  };
+  
+  logger.log(`Payload: ${JSON.stringify(postData)}`);
+  
+  let createResp, success = false, caseId = "", caseNumber = "", debug = {};
+  
+  try {
+    createResp = await got.post(createUrl, {
+      json: postData,
+      headers,
+      responseType: "json",
+      timeout: 10000,
+    });
+    
+    success = String(createResp.statusCode).startsWith("2");
+    logger.log(`Case creation response: ${createResp.statusCode}`);
+    
+    if (!success) {
+      debug.create_status = createResp.statusCode;
+      debug.create_message = createResp.statusMessage;
+      logger.log(`Case creation failed: ${JSON.stringify(debug)}`);
+    } else {
+      caseId = createResp.body?.id || "";
+      logger.log(`Case created successfully with ID: ${caseId}`);
+    }
+  } catch (err) {
+    logger.log(`Case creation ERROR: ${err.message}`);
+    logger.log(`Error response: ${JSON.stringify(err?.response?.body)}`);
+    debug.create_error = err?.response?.body || String(err);
+  }
+  
+  if (success && caseId) {
+    logger.log(`Fetching case number for: ${caseId}`);
+    const getUrl = `${apiBase}/sobjects/Case/${caseId}?fields=CaseNumber`;
+    try {
+      const getResp = await got.get(getUrl, {
+        headers,
+        responseType: "json",
+        timeout: 10000,
+      });
+      if (String(getResp.statusCode).startsWith("2")) {
+        caseNumber = getResp.body?.CaseNumber || "";
+        logger.log(`Case number retrieved: ${caseNumber}`);
+      } else {
+        debug.get_status = getResp.statusCode;
+        debug.get_message = getResp.statusMessage;
+        logger.log(`Failed to get case number: ${JSON.stringify(debug)}`);
+      }
+    } catch (err) {
+      logger.log(`Error fetching case number: ${err.message}`);
+      debug.get_error = err?.response?.body || String(err);
+    }
+  }
+  
+  logger.log(`Final result - Success: ${success}, CaseNumber: ${caseNumber}, CaseId: ${caseId}`);
+  
+  const result = helpers.toResult({
+    api_success: success,
+    case_number: caseNumber,
+    case_id: caseId,
+    user_email: requesterEmail,
+    user_name: requesterName,
+    debug_info: JSON.stringify(debug)
+  });
+  
+  callback(result);
+};
